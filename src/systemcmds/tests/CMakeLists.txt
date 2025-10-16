@@ -64,6 +64,7 @@ set(srcs
 	test_uart_send.c
 	test_versioning.cpp
 	test_cli.c
+	mpu_test.cpp
 	tests_main.c
 	)
 
