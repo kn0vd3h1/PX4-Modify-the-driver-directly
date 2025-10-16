@@ -1,0 +1,17 @@
+menuconfig MODULES_MMIO_MONITOR
+	bool "mmio_monitor"
+	default n
+	---help---
+		Enable support for mmio_monitor
+
+menuconfig USER_MMIO_MONITOR
+	bool "mmio_monitor running as userspace module"
+	default y
+	depends on BOARD_PROTECTED && MODULES_MMIO_MONITOR
+	---help---
+		Put mmio_monitor in userspace memory
+
+config MMIO_RING_SIZE
+    int "MMIO log ring buffer size (power of two)"
+    default 1024
+    depends on MODULES_MMIO_MONITOR
