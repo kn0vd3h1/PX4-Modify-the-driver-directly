@@ -1,17 +1,20 @@
-menuconfig MODULES_MMIO_MONITOR
-	bool "mmio_monitor"
-	default n
-	---help---
-		Enable support for mmio_monitor
+# MMIO监控模块的配置选项
+# 定义MMIO监控模块的编译时配置参数
 
-menuconfig USER_MMIO_MONITOR
-	bool "mmio_monitor running as userspace module"
-	default y
-	depends on BOARD_PROTECTED && MODULES_MMIO_MONITOR
-	---help---
-		Put mmio_monitor in userspace memory
+menuconfig MODULES_MMIO_MONITOR  # MMIO监控模块主配置选项
+	bool "mmio_monitor"           # 显示名称：mmio_monitor
+	default n                     # 默认不启用
+	---help---                    # 帮助信息开始
+		Enable support for mmio_monitor  # 启用MMIO监控模块支持
 
-config MMIO_RING_SIZE
-    int "MMIO log ring buffer size (power of two)"
-    default 1024
-    depends on MODULES_MMIO_MONITOR
+menuconfig USER_MMIO_MONITOR      # 用户空间MMIO监控模块配置
+	bool "mmio_monitor running as userspace module"  # 显示名称：作为用户空间模块运行的mmio_monitor
+	default y                     # 默认启用
+	depends on BOARD_PROTECTED && MODULES_MMIO_MONITOR  # 依赖条件：受保护板卡且MMIO监控模块已启用
+	---help---                    # 帮助信息开始
+		Put mmio_monitor in userspace memory  # 将mmio_monitor放在用户空间内存中
+
+config MMIO_RING_SIZE            # MMIO环形缓冲区大小配置
+    int "MMIO log ring buffer size (power of two)"  # 显示名称：MMIO日志环形缓冲区大小（2的幂）
+    default 1024                 # 默认值：1024
+    depends on MODULES_MMIO_MONITOR  # 依赖条件：MMIO监控模块已启用

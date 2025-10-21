@@ -42,8 +42,9 @@
  #include <mpu.h>
  #endif
 
- #define putreg32(v, a) (*(volatile uint32_t *)(a) = (v))
- #define getreg32(a)    (*(volatile uint32_t *)(a))
+ // 已在mmio_wrap.h中定义，无需重复定义
+ // #define putreg32(v, a) (*(volatile uint32_t *)(a) = (v))
+ // #define getreg32(a)    (*(volatile uint32_t *)(a))
 
  extern "C" __EXPORT int mpu_test_main(int argc, char *argv[]);
 
