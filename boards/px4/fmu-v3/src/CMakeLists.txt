@@ -50,3 +50,12 @@ target_link_libraries(drivers_board
 		nuttx_drivers # sdio
 		px4_layer
 )
+
+# target_compile_definitions(nuttx PRIVATE
+#     getreg8=mmio_read8_wrapper
+#     putreg8=mmio_write8_wrapper
+#     getreg16=mmio_read16_wrapper
+#     putreg16=mmio_write16_wrapper
+#     getreg32=mmio_read32_wrapper
+#     putreg32=mmio_write32_wrapper
+# )
