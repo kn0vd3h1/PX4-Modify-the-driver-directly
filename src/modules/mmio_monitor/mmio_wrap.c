@@ -27,7 +27,7 @@
  static inline uint64_t now_us(void)  // 内联函数：获取当前时间戳
  {
      struct timespec ts;                                    // 时间结构体变量
-     clock_gettime(CLOCK_REALTIME, &ts);                    // 获取实时时钟时间
+     clock_gettime(CLOCK_MONOTONIC, &ts);                   // 获取单调时钟时间（系统启动后经过的时间）
      return (uint64_t)ts.tv_sec * 1000000ULL + ts.tv_nsec / 1000;  // 将秒和纳秒转换为微秒
  }
 
