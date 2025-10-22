@@ -53,7 +53,7 @@
 #include <dirent.h>
 #include "mmio_log.h"
 
-#define LOG_PATH_PREFIX "/fs/microsd/mmio_log_"
+#define LOG_PATH_PREFIX "/fs/microsd/mmio_log/MMIO_"
 #define LOG_PATH_SUFFIX ".csv"
 #define WRITE_BATCH 16      /* 每次批量写入的最大条目数 */
 #define SLEEP_US 5000       /* 无数据时 sleep */
@@ -101,14 +101,15 @@ static void generate_log_filename(char *filename, size_t maxlen)
         return;
     }
 
-    /* 格式：mmio_log_YYYY-MM-DD-HH-MM-SS.csv */
-    /* 由于FAT32的8.3文件名限制，使用短格式：MMIO_YYMMDDHH.CSV */
-    int ret = snprintf(filename, maxlen, "%s%02d%02d%02d%02d%s",
-                       "/fs/microsd/MMIO_",
+    /* 格式：MMIO_YYMMDDHHMM.CSV */
+    /* 由于FAT32的8.3文件名限制，使用短格式：MMIO_YYMMDDHHMM.CSV */
+    int ret = snprintf(filename, maxlen, "%s%02d%02d%02d%02d%02d%s",
+                       "/fs/microsd/mmio_log/MMIO_",
                        tm_time.tm_year % 100,  /* 年份后两位 */
                        tm_time.tm_mon + 1,     /* 月份 */
                        tm_time.tm_mday,        /* 日期 */
                        tm_time.tm_hour,        /* 小时 */
+                       tm_time.tm_min,         /* 分钟 */
                        ".CSV");
 
     printf("[mmio_writer] generated filename: %s (ret=%d, maxlen=%d)\n", filename, ret, (int)maxlen);
