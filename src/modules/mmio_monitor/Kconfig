@@ -1,0 +1,12 @@
+menuconfig MODULES_MMIO_MONITOR
+	bool "mmio_monitor"
+	default y
+	---help---
+		Enable support for mmio_monitor module
+
+menuconfig USER_MMIO_MONITOR
+	bool "mmio_monitor running as userspace module"
+	default y
+	depends on BOARD_PROTECTED && MODULES_MMIO_MONITOR
+	---help---
+		Put mmio_monitor in userspace memory
