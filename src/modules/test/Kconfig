@@ -1,0 +1,12 @@
+menuconfig MODULES_TEST
+	bool "test"
+	default y
+	---help---
+		Enable support for test module
+
+menuconfig USER_TEST
+	bool "test running as userspace module"
+	default y
+	depends on BOARD_PROTECTED && MODULES_TEST
+	---help---
+		Put test in userspace memory

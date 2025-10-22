@@ -909,11 +909,442 @@ MMIO Monitor模块为PX4系统提供了一个强大的MMIO访问监控解决方�
 
 该模块将显著提升PX4系统的可观测性和调试能力，为飞控系统的开发、测试和运维提供重要支持。
 
-## 11. 参考文献
+## 11. FMU-V3平台具体实现细节
+
+### 11.1 FMU-V3硬件配置
+
+FMU-V3基于STM32F4系列微控制器，具有以下关键特性：
+
+#### 11.1.1 处理器配置
+- **架构**: ARM Cortex-M4
+- **主频**: 168MHz (STM32_SYSCLK_FREQUENCY)
+- **内存**: 192KB SRAM + 1MB Flash
+- **工具链**: arm-none-eabi-gcc
+
+#### 11.1.2 关键外设基地址
+```c
+// GPIO端口基地址 (AHB1总线)
+#define STM32_GPIOA_BASE     0x40020000     /* GPIO Port A */
+#define STM32_GPIOB_BASE     0x40020400     /* GPIO Port B */
+#define STM32_GPIOC_BASE     0x40020800     /* GPIO Port C */
+#define STM32_GPIOD_BASE     0x40020C00     /* GPIO Port D */
+#define STM32_GPIOE_BASE     0x40021000     /* GPIO Port E */
+#define STM32_GPIOF_BASE     0x40021400     /* GPIO Port F */
+#define STM32_GPIOG_BASE     0x40021800     /* GPIO Port G */
+#define STM32_GPIOH_BASE     0x40021C00     /* GPIO Port H */
+
+// 定时器基地址
+#define STM32_TIM1_BASE      0x40010000     /* TIM1 (APB2) */
+#define STM32_TIM2_BASE      0x40000000     /* TIM2 (APB1) */
+#define STM32_TIM3_BASE      0x40000400     /* TIM3 (APB1) */
+#define STM32_TIM4_BASE      0x40000800     /* TIM4 (APB1) */
+#define STM32_TIM8_BASE      0x40010400     /* TIM8 (APB2) */
+
+// 串口基地址
+#define STM32_USART1_BASE    0x40011000     /* USART1 (APB2) */
+#define STM32_USART2_BASE    0x40004400     /* USART2 (APB1) */
+#define STM32_USART3_BASE    0x40004800     /* USART3 (APB1) */
+#define STM32_USART6_BASE    0x40011400     /* USART6 (APB2) */
+
+// SPI基地址
+#define STM32_SPI1_BASE      0x40013000     /* SPI1 (APB2) */
+#define STM32_SPI2_BASE      0x40003800     /* SPI2 (APB1) */
+#define STM32_SPI4_BASE      0x40013400     /* SPI4 (APB2) */
+
+// I2C基地址
+#define STM32_I2C1_BASE      0x40005400     /* I2C1 (APB1) */
+#define STM32_I2C2_BASE      0x40005800     /* I2C2 (APB1) */
+
+// DMA基地址
+#define STM32_DMA1_BASE      0x40026000     /* DMA1 */
+#define STM32_DMA2_BASE      0x40026400     /* DMA2 */
+
+// RCC基地址
+#define STM32_RCC_BASE       0x40023800     /* Reset and Clock control */
+```
+
+### 11.2 FMU-V3特定配置
+
+#### 11.2.1 板级配置参数
+```c
+// boards/px4/fmu-v3/src/board_config.h
+#define BOARD_HAS_SIMPLE_HW_VERSIONING 1
+#define BOARD_USES_PX4IO_VERSION       2
+#define PX4IO_SERIAL_DEVICE            "/dev/ttyS4"
+#define PX4IO_SERIAL_BASE              STM32_USART6_BASE
+#define PX4IO_SERIAL_BITRATE            1500000
+
+// GPIO配置
+#define GPIO_LED1                      (GPIO_OUTPUT|GPIO_OPENDRAIN|GPIO_SPEED_50MHz|GPIO_OUTPUT_CLEAR|GPIO_PORTE|GPIO_PIN12)
+#define GPIO_VDD_5V_PERIPH_EN          (GPIO_OUTPUT|GPIO_PUSHPULL|GPIO_SPEED_2MHz|GPIO_OUTPUT_CLEAR|GPIO_PORTA|GPIO_PIN8)
+#define GPIO_VDD_BRICK_VALID           (GPIO_INPUT|GPIO_PULLUP|GPIO_PORTB|GPIO_PIN5)
+#define GPIO_VDD_SERVO_VALID           (GPIO_INPUT|GPIO_PULLUP|GPIO_PORTB|GPIO_PIN7)
+
+// ADC通道配置
+#define ADC_CHANNELS                   (1 << 2) | (1 << 3) | (1 << 4) | (1 << 10) | (1 << 11) | (1 << 12) | (1 << 13) | (1 << 14) | (1 << 15)
+#define ADC_BATTERY_VOLTAGE_CHANNEL    2
+#define ADC_BATTERY_CURRENT_CHANNEL    3
+#define ADC_5V_RAIL_SENSE             4
+#define ADC_AIRSPEED_VOLTAGE_CHANNEL   15
+```
+
+#### 11.2.2 时钟配置
+```c
+// 系统时钟配置
+#define STM32_SYSCLK_FREQUENCY         168000000ul
+#define STM32_HCLK_FREQUENCY           STM32_SYSCLK_FREQUENCY
+#define STM32_PCLK1_FREQUENCY          (STM32_HCLK_FREQUENCY/4)  // 42MHz
+#define STM32_PCLK2_FREQUENCY          (STM32_HCLK_FREQUENCY/2)  // 84MHz
+
+// 定时器时钟频率
+#define BOARD_TIM1_FREQUENCY           STM32_APB2_TIM1_CLKIN   // 168MHz
+#define BOARD_TIM2_FREQUENCY           STM32_APB1_TIM2_CLKIN   // 84MHz
+#define BOARD_TIM3_FREQUENCY           STM32_APB1_TIM3_CLKIN   // 84MHz
+#define BOARD_TIM4_FREQUENCY           STM32_APB1_TIM4_CLKIN   // 84MHz
+#define BOARD_TIM8_FREQUENCY           STM32_APB2_TIM8_CLKIN   // 168MHz
+```
+
+### 11.3 FMU-V3 MMIO监控实现
+
+#### 11.3.1 针对STM32F4的拦截器实现
+```c
+// mmio_interceptor_fmu_v3.c
+#include "mmio_interceptor.h"
+#include <stm32f40xxx_memorymap.h>
+#include <px4_platform_common/time.h>
+
+// FMU-V3特定的MMIO地址范围定义
+typedef struct {
+    uint32_t start_addr;
+    uint32_t end_addr;
+    const char* name;
+} mmio_address_range_t;
+
+// FMU-V3关键外设地址范围
+static const mmio_address_range_t fmu_v3_ranges[] = {
+    // GPIO端口
+    {STM32_GPIOA_BASE, STM32_GPIOA_BASE + 0x3FF, "GPIOA"},
+    {STM32_GPIOB_BASE, STM32_GPIOB_BASE + 0x3FF, "GPIOB"},
+    {STM32_GPIOC_BASE, STM32_GPIOC_BASE + 0x3FF, "GPIOC"},
+    {STM32_GPIOD_BASE, STM32_GPIOD_BASE + 0x3FF, "GPIOD"},
+    {STM32_GPIOE_BASE, STM32_GPIOE_BASE + 0x3FF, "GPIOE"},
+    {STM32_GPIOF_BASE, STM32_GPIOF_BASE + 0x3FF, "GPIOF"},
+    {STM32_GPIOG_BASE, STM32_GPIOG_BASE + 0x3FF, "GPIOG"},
+    {STM32_GPIOH_BASE, STM32_GPIOH_BASE + 0x3FF, "GPIOH"},
+
+    // 定时器
+    {STM32_TIM1_BASE, STM32_TIM1_BASE + 0x3FF, "TIM1"},
+    {STM32_TIM2_BASE, STM32_TIM2_BASE + 0x3FF, "TIM2"},
+    {STM32_TIM3_BASE, STM32_TIM3_BASE + 0x3FF, "TIM3"},
+    {STM32_TIM4_BASE, STM32_TIM4_BASE + 0x3FF, "TIM4"},
+    {STM32_TIM8_BASE, STM32_TIM8_BASE + 0x3FF, "TIM8"},
+
+    // 串口
+    {STM32_USART1_BASE, STM32_USART1_BASE + 0x3FF, "USART1"},
+    {STM32_USART2_BASE, STM32_USART2_BASE + 0x3FF, "USART2"},
+    {STM32_USART3_BASE, STM32_USART3_BASE + 0x3FF, "USART3"},
+    {STM32_USART6_BASE, STM32_USART6_BASE + 0x3FF, "USART6"},
+
+    // SPI
+    {STM32_SPI1_BASE, STM32_SPI1_BASE + 0x3FF, "SPI1"},
+    {STM32_SPI2_BASE, STM32_SPI2_BASE + 0x3FF, "SPI2"},
+    {STM32_SPI4_BASE, STM32_SPI4_BASE + 0x3FF, "SPI4"},
+
+    // I2C
+    {STM32_I2C1_BASE, STM32_I2C1_BASE + 0x3FF, "I2C1"},
+    {STM32_I2C2_BASE, STM32_I2C2_BASE + 0x3FF, "I2C2"},
+
+    // DMA
+    {STM32_DMA1_BASE, STM32_DMA1_BASE + 0x3FF, "DMA1"},
+    {STM32_DMA2_BASE, STM32_DMA2_BASE + 0x3FF, "DMA2"},
+
+    // RCC
+    {STM32_RCC_BASE, STM32_RCC_BASE + 0x3FF, "RCC"},
+
+    // ADC
+    {STM32_ADC_BASE, STM32_ADC_BASE + 0x3FF, "ADC"},
+
+    // 结束标记
+    {0, 0, NULL}
+};
+
+// 获取地址对应的外设名称
+const char* get_peripheral_name(uint32_t address) {
+    for (int i = 0; fmu_v3_ranges[i].name != NULL; i++) {
+        if (address >= fmu_v3_ranges[i].start_addr &&
+            address <= fmu_v3_ranges[i].end_addr) {
+            return fmu_v3_ranges[i].name;
+        }
+    }
+    return "UNKNOWN";
+}
+
+// FMU-V3特定的MMIO访问拦截
+uint8_t fmu_v3_intercepted_getreg8(uint32_t addr) {
+    uint8_t value = *(volatile uint8_t *)addr;
+
+    if (g_interceptor_enabled && g_access_callback) {
+        mmio_access_record_t record = {
+            .timestamp = hrt_absolute_time(),
+            .address = addr,
+            .value = value,
+            .type = MMIO_ACCESS_READ_8,
+            .thread_id = px4_getpid(),
+            .caller_info = get_peripheral_name(addr)
+        };
+        g_access_callback(&record);
+    }
+
+    return value;
+}
+
+uint32_t fmu_v3_intercepted_getreg32(uint32_t addr) {
+    uint32_t value = *(volatile uint32_t *)addr;
+
+    if (g_interceptor_enabled && g_access_callback) {
+        mmio_access_record_t record = {
+            .timestamp = hrt_absolute_time(),
+            .address = addr,
+            .value = value,
+            .type = MMIO_ACCESS_READ_32,
+            .thread_id = px4_getpid(),
+            .caller_info = get_peripheral_name(addr)
+        };
+        g_access_callback(&record);
+    }
+
+    return value;
+}
+
+void fmu_v3_intercepted_putreg32(uint32_t value, uint32_t addr) {
+    if (g_interceptor_enabled && g_access_callback) {
+        mmio_access_record_t record = {
+            .timestamp = hrt_absolute_time(),
+            .address = addr,
+            .value = value,
+            .type = MMIO_ACCESS_WRITE_32,
+            .thread_id = px4_getpid(),
+            .caller_info = get_peripheral_name(addr)
+        };
+        g_access_callback(&record);
+    }
+
+    *(volatile uint32_t *)addr = value;
+}
+```
+
+#### 11.3.2 FMU-V3特定的宏重定义
+```c
+// mmio_interceptor_fmu_v3.h
+#ifndef MMIO_INTERCEPTOR_FMU_V3_H
+#define MMIO_INTERCEPTOR_FMU_V3_H
+
+// 在编译时重定义MMIO访问宏
+#ifdef CONFIG_MMIO_MONITOR_ENABLE
+
+// 重定义ARM架构寄存器访问宏
+#undef getreg8
+#undef putreg8
+#undef getreg16
+#undef putreg16
+#undef getreg32
+#undef putreg32
+
+#define getreg8(a)           fmu_v3_intercepted_getreg8(a)
+#define putreg8(v,a)         fmu_v3_intercepted_putreg8(v,a)
+#define getreg16(a)          fmu_v3_intercepted_getreg16(a)
+#define putreg16(v,a)        fmu_v3_intercepted_putreg16(v,a)
+#define getreg32(a)          fmu_v3_intercepted_getreg32(a)
+#define putreg32(v,a)        fmu_v3_intercepted_putreg32(v,a)
+
+// 声明拦截函数
+uint8_t fmu_v3_intercepted_getreg8(uint32_t addr);
+void fmu_v3_intercepted_putreg8(uint8_t value, uint32_t addr);
+uint16_t fmu_v3_intercepted_getreg16(uint32_t addr);
+void fmu_v3_intercepted_putreg16(uint16_t value, uint32_t addr);
+uint32_t fmu_v3_intercepted_getreg32(uint32_t addr);
+void fmu_v3_intercepted_putreg32(uint32_t value, uint32_t addr);
+
+#endif // CONFIG_MMIO_MONITOR_ENABLE
+
+#endif // MMIO_INTERCEPTOR_FMU_V3_H
+```
+
+### 11.4 FMU-V3编译配置
+
+#### 11.4.1 板级配置文件更新
+```yaml
+# boards/px4/fmu-v3/default.px4board 添加以下配置
+CONFIG_MODULES_MMIO_MONITOR=y
+CONFIG_MMIO_MONITOR_ENABLE=y
+CONFIG_MMIO_MONITOR_RATE=100
+CONFIG_MMIO_MONITOR_BUFFER_SIZE=1000
+CONFIG_MMIO_MONITOR_LOG_TO_FILE=y
+CONFIG_MMIO_MONITOR_LOG_TO_MAVLINK=n
+```
+
+#### 11.4.2 CMakeLists.txt配置
+```cmake
+# src/modules/mmio_monitor/CMakeLists.txt
+px4_add_module(
+    MODULE modules__mmio_monitor
+    MAIN mmio_monitor
+    SRCS
+        mmio_monitor_main.cpp
+        mmio_monitor.cpp
+        mmio_interceptor.c
+        mmio_interceptor_fmu_v3.c
+    DEPENDS
+        px4_work_queue
+        uORB
+    COMPILE_FLAGS
+        -O2
+        -DCONFIG_MMIO_MONITOR_ENABLE=1
+    BOARD_CONFIGS
+        px4/fmu-v3:CONFIG_MODULES_MMIO_MONITOR
+)
+```
+
+#### 11.4.3 NuttX配置更新
+```bash
+# boards/px4/fmu-v3/nuttx-config/nsh/defconfig 添加
+CONFIG_MMIO_MONITOR=y
+CONFIG_MMIO_MONITOR_ENABLE=y
+CONFIG_MMIO_MONITOR_RATE=100
+CONFIG_MMIO_MONITOR_BUFFER_SIZE=1000
+```
+
+### 11.5 FMU-V3启动脚本
+
+#### 11.5.1 板级启动脚本
+```bash
+# boards/px4/fmu-v3/init/rc.board_mmio_monitor
+#!/bin/sh
+
+# FMU-V3特定的MMIO监控配置
+if param compare MMIO_MONITOR_ENABLE 1
+then
+    echo "Starting MMIO Monitor for FMU-V3"
+
+    # 设置FMU-V3特定的参数
+    param set MMIO_MONITOR_RATE 100
+    param set MMIO_MONITOR_BUFFER_SIZE 1000
+    param set MMIO_MONITOR_LOG_TO_FILE 1
+    param set MMIO_MONITOR_LOG_TO_MAVLINK 0
+
+    # 启动MMIO监控模块
+    mmio_monitor start
+fi
+```
+
+#### 11.5.2 主启动脚本集成
+```bash
+# ROMFS/px4fmu_common/init.d/rcS 添加
+# MMIO Monitor for FMU-V3
+if [ -f $R/etc/init.d/rc.board_mmio_monitor ]
+then
+    echo "MMIO Monitor: $R/etc/init.d/rc.board_mmio_monitor"
+    . $R/etc/init.d/rc.board_mmio_monitor
+fi
+```
+
+### 11.6 FMU-V3性能优化
+
+#### 11.6.1 内存使用优化
+```c
+// FMU-V3内存限制优化
+#define FMU_V3_MAX_BUFFER_SIZE 500  // 减少缓冲区大小以适应192KB SRAM
+#define FMU_V3_STACK_SIZE 2048      // 优化栈大小
+
+// 针对FMU-V3的缓冲区管理
+typedef struct {
+    mmio_access_record_t records[FMU_V3_MAX_BUFFER_SIZE];
+    volatile size_t head;
+    volatile size_t tail;
+    volatile size_t count;
+    volatile bool overflow;
+} fmu_v3_buffer_t;
+```
+
+#### 11.6.2 性能监控
+```c
+// FMU-V3特定的性能计数器
+typedef struct {
+    uint64_t gpio_accesses;
+    uint64_t timer_accesses;
+    uint64_t uart_accesses;
+    uint64_t spi_accesses;
+    uint64_t i2c_accesses;
+    uint64_t dma_accesses;
+    uint64_t rcc_accesses;
+    uint64_t adc_accesses;
+} fmu_v3_peripheral_stats_t;
+```
+
+### 11.7 FMU-V3测试和验证
+
+#### 11.7.1 硬件测试
+```bash
+# FMU-V3硬件测试脚本
+#!/bin/bash
+
+echo "Testing MMIO Monitor on FMU-V3..."
+
+# 启动MMIO监控
+mmio_monitor start
+
+# 测试GPIO访问
+echo "Testing GPIO access..."
+gpio test
+
+# 测试定时器访问
+echo "Testing timer access..."
+pwm test
+
+# 测试串口访问
+echo "Testing UART access..."
+serial_test
+
+# 测试SPI访问
+echo "Testing SPI access..."
+spi test
+
+# 查看MMIO监控状态
+mmio_monitor status
+
+# 停止MMIO监控
+mmio_monitor stop
+```
+
+#### 11.7.2 性能基准测试
+```c
+// FMU-V3性能测试
+void fmu_v3_performance_test() {
+    const uint32_t iterations = 10000;
+    hrt_abstime start_time = hrt_absolute_time();
+
+    // 测试GPIO访问性能
+    for (uint32_t i = 0; i < iterations; i++) {
+        uint32_t value = getreg32(STM32_GPIOA_BASE);
+        putreg32(value, STM32_GPIOA_BASE);
+    }
+
+    hrt_abstime end_time = hrt_absolute_time();
+    uint64_t total_time = end_time - start_time;
+
+    printf("FMU-V3 GPIO Performance: %llu μs for %u operations\n",
+           total_time, iterations);
+}
+```
+
+## 12. 参考文献
 
 1. PX4-Autopilot源码: `src/modules/logger/logger.cpp`
 2. PX4 MMIO访问机制分析: `Document/PX4_MMIO访问机制分析.md`
 3. PX4日志系统分析: `Document/PX4日志系统分析.md`
 4. PX4模块后台运行机制分析: `Document/PX4模块后台运行机制分析.md`
 5. NuttX操作系统源码: `platforms/nuttx/NuttX/nuttx/arch/arm/src/common/arm_arch.h`
-6. PX4 Developer Guide: https://dev.px4.io/
+6. STM32F4硬件定义: `platforms/nuttx/NuttX/nuttx/arch/arm/src/stm32/hardware/stm32f40xxx_memorymap.h`
+7. FMU-V3板级配置: `boards/px4/fmu-v3/src/board_config.h`
+8. FMU-V3 NuttX配置: `boards/px4/fmu-v3/nuttx-config/include/board.h`
+9. PX4 Developer Guide: https://dev.px4.io/
