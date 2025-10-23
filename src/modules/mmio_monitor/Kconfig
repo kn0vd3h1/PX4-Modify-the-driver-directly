@@ -10,3 +10,19 @@ menuconfig USER_MMIO_MONITOR
 	depends on BOARD_PROTECTED && MODULES_MMIO_MONITOR
 	---help---
 		Put mmio_monitor in userspace memory
+
+config MMIO_MONITOR_ENABLED
+	bool "Enable MMIO access monitoring"
+	default y
+	depends on MODULES_MMIO_MONITOR
+	---help---
+		Enable monitoring of all MMIO register accesses.
+		This will wrap all getreg/putreg calls to log register access.
+
+config MMIO_MONITOR_FREQUENCY_LIMIT
+	int "MMIO monitoring frequency limit (ms)"
+	default 1
+	depends on MMIO_MONITOR_ENABLED
+	---help---
+		Minimum interval between MMIO access logs in milliseconds.
+		Higher values reduce system overhead but may miss some accesses.

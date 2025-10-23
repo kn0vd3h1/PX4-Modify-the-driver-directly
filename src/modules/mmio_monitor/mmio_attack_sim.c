@@ -35,29 +35,44 @@
  * @file mmio_attack_sim.c
  *
  * MMIO attack simulation module for testing MMIO monitoring
+ * MMIO攻击模拟模块 - 用于测试MMIO监控功能
  *
  * @author PX4 Development Team
  */
 
+// 包含PX4平台通用配置头文件
 #include <px4_platform_common/px4_config.h>
+// 包含PX4平台通用日志头文件
 #include <px4_platform_common/log.h>
+// 包含PX4平台通用模块头文件
 #include <px4_platform_common/module.h>
+// 包含Unix标准库
 #include <unistd.h>
+// 包含MMIO包装函数头文件
 #include "mmio_wrap.h"
 
+// 测试地址定义
 #define TEST_ADDR 0x40010000U
 
+// 导出mmio_attack_sim_main函数，使其可以被PX4模块系统调用
 __EXPORT int mmio_attack_sim_main(int argc, char *argv[]);
 
+// MMIO攻击模拟主函数
 int mmio_attack_sim_main(int argc, char *argv[])
 {
+    // 输出攻击模拟开始信息
     PX4_INFO("mmio_attack_sim starting simulated MMIO attack...");
 
+    // 循环1000次进行攻击模拟
     for (int i = 0; i < 1000; i++) {
+        // 向测试地址写入值i
         mmio_mon_putreg32(i, TEST_ADDR);
+        // 休眠1毫秒，实现1kHz的写入频率
         usleep(1000);  /* 1 kHz 写入 */
     }
 
+    // 输出攻击模拟完成信息
     PX4_INFO("mmio_attack_sim done.");
+    // 返回0表示成功
     return 0;
 }
