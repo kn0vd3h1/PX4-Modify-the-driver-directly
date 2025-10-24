@@ -102,3 +102,105 @@ uint32_t mmio_get_log_count(void)
     // 返回总访问次数（使用顺序一致性内存序）
     return (uint32_t)atomic_load_explicit(&g_total_count, memory_order_seq_cst);
 }
+
+// 批量弹出多个日志条目，减少临界区竞争
+int mmio_log_pop_batch(mmio_log_entry_t *entries, int max_count)
+{
+    int count = 0;
+    irqstate_t flags = enter_critical_section();
+
+    // 批量取出多个条目
+    while (count < max_count && g_tail != g_head) {
+        uint32_t t = g_tail;
+        entries[count] = g_ring[t];
+        g_tail = (t + 1) & MMIO_RING_MASK;
+        count++;
+    }
+
+    leave_critical_section(flags);
+    return count;
+}
+
+// 获取当前缓冲区使用率
+float mmio_log_get_usage_ratio(void)
+{
+    irqstate_t flags = enter_critical_section();
+    uint32_t used = (g_head - g_tail) & MMIO_RING_MASK;
+    leave_critical_section(flags);
+    return (float)used / (float)MMIO_RING_SIZE;
+}
+
+// 双缓冲机制实现
+static mmio_log_entry_t g_background_ring[MMIO_RING_SIZE];
+static volatile uint32_t g_bg_head = 0;
+static volatile uint32_t g_bg_tail = 0;
+static volatile bool g_swap_pending = false;
+
+// 检查是否需要交换缓冲区
+bool mmio_log_should_swap(void)
+{
+    irqstate_t flags = enter_critical_section();
+    uint32_t used = (g_head - g_tail) & MMIO_RING_MASK;
+    leave_critical_section(flags);
+
+    // 当主缓冲区使用率超过75%时触发交换
+    return (used > (MMIO_RING_SIZE * 3 / 4)) && !g_swap_pending;
+}
+
+// 交换主缓冲区和后台缓冲区
+void mmio_log_swap_buffers(void)
+{
+    irqstate_t flags = enter_critical_section();
+
+    if (g_swap_pending) {
+        leave_critical_section(flags);
+        return;
+    }
+
+    g_swap_pending = true;
+
+    // 交换头尾指针
+    uint32_t temp_head = g_head;
+    uint32_t temp_tail = g_tail;
+
+    g_head = g_bg_head;
+    g_tail = g_bg_tail;
+
+    g_bg_head = temp_head;
+    g_bg_tail = temp_tail;
+
+    // 交换缓冲区数据 - 使用静态变量避免栈帧过大
+    static mmio_log_entry_t temp_ring[MMIO_RING_SIZE];
+    memcpy(temp_ring, g_ring, sizeof(g_ring));
+    memcpy(g_ring, g_background_ring, sizeof(g_background_ring));
+    memcpy(g_background_ring, temp_ring, sizeof(temp_ring));
+
+    g_swap_pending = false;
+    leave_critical_section(flags);
+}
+
+// 从后台缓冲区获取数据
+int mmio_log_get_background_data(mmio_log_entry_t *entries, int max_count)
+{
+    int count = 0;
+    irqstate_t flags = enter_critical_section();
+
+    while (count < max_count && g_bg_tail != g_bg_head) {
+        uint32_t t = g_bg_tail;
+        entries[count] = g_background_ring[t];
+        g_bg_tail = (t + 1) & MMIO_RING_MASK;
+        count++;
+    }
+
+    leave_critical_section(flags);
+    return count;
+}
+
+// 清空后台缓冲区
+void mmio_log_clear_background_buffer(void)
+{
+    irqstate_t flags = enter_critical_section();
+    g_bg_head = g_bg_tail = 0;
+    memset(g_background_ring, 0, sizeof(g_background_ring));
+    leave_critical_section(flags);
+}

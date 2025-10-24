@@ -34,15 +34,19 @@
 
 
 /* helper functions to get current time and pid and lr */
-// 辅助函数：获取当前时间（微秒）
-static inline uint64_t now_us(void)
+// 优化的时间戳获取：使用缓存减少系统调用
+static uint64_t cached_timestamp = 0;
+static uint32_t timestamp_counter = 0;
+
+uint64_t now_us(void)
 {
-    // 定义时间结构体
-    struct timespec ts;
-    // 获取实时时钟时间
-    clock_gettime(CLOCK_REALTIME, &ts);
-    // 将秒和纳秒转换为微秒并返回
-    return (uint64_t)ts.tv_sec * 1000000ULL + ts.tv_nsec / 1000;
+    // 每10次调用更新一次时间戳，减少系统调用开销
+    if (++timestamp_counter % 10 == 0) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        cached_timestamp = (uint64_t)ts.tv_sec * 1000000ULL + ts.tv_nsec / 1000;
+    }
+    return cached_timestamp;
 }
 
 // 辅助函数：获取当前任务ID
@@ -64,17 +68,11 @@ static inline uint32_t get_caller_pc(void)
     return lr;
 }
 
-/* forward declare writer start function in mmio_writer.c */
-// 前向声明mmio_writer.c中的writer启动函数
-int mmio_writer_start(void);
-
 // MMIO监控初始化函数
 int mmio_monitor_init(void)
 {
     // 初始化MMIO日志系统
     mmio_log_init();
-    // 启动MMIO写入器任务
-    mmio_writer_start();
     // 返回0表示成功
     return 0;
 }
@@ -85,13 +83,30 @@ uint8_t mmio_mon_getreg8(uintptr_t addr)
     // 使用直接访问宏读取8位寄存器值
     uint8_t val = DIRECT_GETREG8(addr);
 
-    // 频率限制，防止系统过载（暂时禁用进行测试）
-    // static uint32_t last_log_time = 0;
-    // uint32_t current_time = now_us() / 1000;
-    // if (current_time - last_log_time < 1) {
-    //     return val;
-    // }
-    // last_log_time = current_time;
+    // 优化的频率限制，平衡监控覆盖率和性能
+    static uint32_t last_log_time = 0;
+    static uint32_t access_count = 0;
+    uint32_t current_time = now_us() / 1000;
+
+    access_count++;
+
+    // 动态频率限制：根据访问频率调整采样率
+    uint32_t min_interval = 5;  // 最小5ms间隔（200Hz）
+    if (access_count > 2000) {
+        min_interval = 20;  // 高频时20ms间隔（50Hz）
+    } else if (access_count > 1000) {
+        min_interval = 10;  // 中频时10ms间隔（100Hz）
+    }
+
+    if (current_time - last_log_time < min_interval) {
+        return val;
+    }
+    last_log_time = current_time;
+
+    // 每1000次访问重置计数器，防止溢出
+    if (access_count > 10000) {
+        access_count = 0;
+    }
 
     // 记录访问日志
     // 创建日志条目结构体
@@ -120,13 +135,26 @@ uint16_t mmio_mon_getreg16(uintptr_t addr)
     // 直接读取16位寄存器值
     uint16_t val = *(volatile uint16_t *)addr;
 
-    /* 限制监控频率，防止系统过载（暂时禁用进行测试） */
-    // static uint32_t last_log_time = 0;
-    // uint32_t current_time = now_us() / 1000;
-    // if (current_time - last_log_time < 1) {
-    //     return val;
-    // }
-    // last_log_time = current_time;
+    /* 智能频率限制，防止系统过载 */
+    static uint32_t last_log_time = 0;
+    static uint32_t access_count = 0;
+    uint32_t current_time = now_us() / 1000;
+
+    // 自适应频率限制：根据访问频率动态调整
+    uint32_t min_interval = 5; // 最小5ms间隔（200Hz）
+    if (access_count > 1000) {
+        min_interval = 20; // 高频时增加到20ms（50Hz）
+    } else if (access_count > 500) {
+        min_interval = 10; // 中频时10ms（100Hz）
+    }
+
+    if (current_time - last_log_time < min_interval) {
+        access_count++;
+        return val;
+    }
+
+    last_log_time = current_time;
+    access_count = 0;
 
     // 创建日志条目结构体
     mmio_log_entry_t e = {
@@ -152,13 +180,26 @@ uint32_t mmio_mon_getreg32(uintptr_t addr)
     // 直接读取32位寄存器值
     uint32_t val = *(volatile uint32_t *)addr;
 
-    /* 限制监控频率，防止系统过载（暂时禁用进行测试） */
-    // static uint32_t last_log_time = 0;
-    // uint32_t current_time = now_us() / 1000;
-    // if (current_time - last_log_time < 1) {
-    //     return val;
-    // }
-    // last_log_time = current_time;
+    /* 智能频率限制，防止系统过载 */
+    static uint32_t last_log_time = 0;
+    static uint32_t access_count = 0;
+    uint32_t current_time = now_us() / 1000;
+
+    // 自适应频率限制：根据访问频率动态调整
+    uint32_t min_interval = 5; // 最小5ms间隔（200Hz）
+    if (access_count > 1000) {
+        min_interval = 20; // 高频时增加到20ms（50Hz）
+    } else if (access_count > 500) {
+        min_interval = 10; // 中频时10ms（100Hz）
+    }
+
+    if (current_time - last_log_time < min_interval) {
+        access_count++;
+        return val;
+    }
+
+    last_log_time = current_time;
+    access_count = 0;
 
     // 创建日志条目结构体
     mmio_log_entry_t e = {

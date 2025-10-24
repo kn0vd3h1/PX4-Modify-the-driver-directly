@@ -6,11 +6,13 @@
 #include <stdint.h>
 // 包含标准大小定义
 #include <stddef.h>
+// 包含布尔类型定义
+#include <stdbool.h>
 
 // 环形缓冲区大小定义
 #ifndef MMIO_RING_SIZE
-// 减少环形缓冲区大小，从1024减少到64，以节省内存
-#define MMIO_RING_SIZE 64   /* 减少环形缓冲区大小，从1024减少到64 */
+// 平衡内存使用和性能，使用适中的缓冲区大小
+#define MMIO_RING_SIZE 128   /* 适中的环形缓冲区大小，平衡内存和性能 */
 #endif
 
 // 环形缓冲区掩码，用于快速计算索引
@@ -62,6 +64,19 @@ uint32_t mmio_next_seq(void);
 // 获取当前已记录的日志条目数量
 // 返回值：当前日志计数
 uint32_t mmio_get_log_count(void);
+
+/* 批量处理函数 */
+/* 批量弹出多个日志条目，减少临界区竞争 */
+int mmio_log_pop_batch(mmio_log_entry_t *entries, int max_count);
+
+/* 获取当前缓冲区使用率 */
+float mmio_log_get_usage_ratio(void);
+
+/* 双缓冲机制函数 */
+bool mmio_log_should_swap(void);
+void mmio_log_swap_buffers(void);
+int mmio_log_get_background_data(mmio_log_entry_t *entries, int max_count);
+void mmio_log_clear_background_buffer(void);
 
 // 头文件保护宏结束
 #endif /* MMIO_LOG_H */

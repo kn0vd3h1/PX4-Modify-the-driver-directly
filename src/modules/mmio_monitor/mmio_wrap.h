@@ -8,6 +8,11 @@
 // 包含MMIO日志相关头文件
 #include "mmio_log.h"
 
+// 时间戳获取函数声明
+// 获取当前时间戳（微秒）
+// 返回值：当前时间戳（微秒）
+uint64_t now_us(void);
+
 #ifdef __cplusplus
 extern "C" {
 #endif
