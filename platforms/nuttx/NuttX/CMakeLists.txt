@@ -35,6 +35,19 @@ set(NUTTX_CONFIG_DIR ${PX4_BOARD_DIR}/nuttx-config)
 set(APPS_DIR ${NUTTX_SRC_DIR}/apps)
 
 ###############################################################################
+# Check for CONFIG_MMIO_MONITOR_ENABLED in defconfig
+###############################################################################
+set(MMIO_MONITOR_EXTRAFLAGS "")
+file(STRINGS ${NUTTX_DEFCONFIG} DEFCONFIG_CONTENTS)
+foreach(line ${DEFCONFIG_CONTENTS})
+	if(line MATCHES "^CONFIG_MMIO_MONITOR_ENABLED=y")
+		set(MMIO_MONITOR_EXTRAFLAGS "-DCONFIG_MMIO_MONITOR_ENABLED=1")
+		message(STATUS "CONFIG_MMIO_MONITOR_ENABLED found in defconfig, will be passed to NuttX kernel compilation")
+		break()
+	endif()
+endforeach()
+
+###############################################################################
 # NuttX build
 ###############################################################################
 
@@ -190,9 +203,9 @@ add_nuttx_dir(xx libs/libxx n "" all)
 add_nuttx_dir(crypto crypto y -D__KERNEL__ all)
 
 if (NOT CONFIG_BUILD_FLAT)
-	add_nuttx_dir(arch arch/${CONFIG_ARCH}/src n "" arch)
+	add_nuttx_dir(arch arch/${CONFIG_ARCH}/src n "${MMIO_MONITOR_EXTRAFLAGS}" arch)
 	add_dependencies(nuttx_arch_build nuttx_karch_build) # can't build these in parallel
-	add_nuttx_dir(karch arch/arm/src y -D__KERNEL__ karch)
+	add_nuttx_dir(karch arch/arm/src y "-D__KERNEL__ ${MMIO_MONITOR_EXTRAFLAGS}" karch)
 	add_nuttx_dir(c libs/libc n "" c)
 	add_dependencies(nuttx_c_build nuttx_kc_build) # can't build these in parallel
 	add_nuttx_dir(kc libs/libc y -D__KERNEL__ kc)
@@ -203,7 +216,7 @@ if (NOT CONFIG_BUILD_FLAT)
 	add_dependencies(nuttx_proxies_build nuttx_stubs_build) # can't build these in parallel
 	add_nuttx_dir(stubs syscall y -D__KERNEL__ stubs)
 else()
-	add_nuttx_dir(arch arch/${CONFIG_ARCH}/src y -D__KERNEL__ all)
+	add_nuttx_dir(arch arch/${CONFIG_ARCH}/src y "-D__KERNEL__ ${MMIO_MONITOR_EXTRAFLAGS}" all)
 	add_nuttx_dir(c libs/libc n "" all)
 	add_nuttx_dir(mm mm n "" mm)
 endif()
