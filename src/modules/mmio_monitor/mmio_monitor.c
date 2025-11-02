@@ -57,30 +57,11 @@
 #include "mmio_wrap.h"
 #include "mmio_log.h"
 
- #include "mmio_wrap.h"
- #include "mmio_log.h"
-
- #include <uORB/uORB.h>
-// #include <uORB/topics/mmio_access.h>  // 暂时注释，等待uORB主题生成
-
-// 临时定义mmio_access_s结构体，等待uORB主题生成
-struct mmio_access_s {
-    uint64_t timestamp;
-    uint32_t addr;
-    uint32_t val_before;
-    uint32_t val_after;
-    uint8_t  size;
-    uint8_t  type;
-    uint16_t task_id;
-    uint32_t pc;
-    uint32_t seq;
-};
 
  __EXPORT int mmio_monitor_main(int argc, char *argv[]);
 
-// static orb_advert_t  _mmio_pub = NULL;  // 暂时注释，等待uORB主题生成
 
-// ulog文件描述符和stdio流
+// csv文件描述符和stdio流
 static int _ulog_fd = -1;
 static FILE *_ulog_fp = NULL;  // stdio文件流，用于高效缓冲写入
 static char _ulog_filename[64];
@@ -92,7 +73,7 @@ static uint32_t _max_runtime_seconds = 0;  // 最大运行时间（秒），0表
 static uint64_t _start_time_us = 0;  // 开始时间（微秒）
 
 // 初始化ulog文件
-static int init_ulog_file(void)
+static int init_csv_file(void)
 {
     // 获取真实的当前时间戳
     struct timespec ts;
@@ -424,9 +405,9 @@ static void write_ulog_data(const mmio_log_entry_t *entries, int count)
          return -1;
      }
 
-     // 初始化ulog文件
-     if (init_ulog_file() != 0) {
-         PX4_ERR("Failed to initialize ulog file");
+     // 初始化.csv文件
+     if (init_csv_file() != 0) {
+         PX4_ERR("Failed to initialize .csv file");
          return -1;
      }
 

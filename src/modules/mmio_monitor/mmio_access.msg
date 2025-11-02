@@ -1,9 +1,0 @@
-uint64 timestamp
-uint32 addr
-uint32 val_before
-uint32 val_after
-uint8  size
-uint8  type
-uint16 task_id
-uint32 pc
-uint32 seq

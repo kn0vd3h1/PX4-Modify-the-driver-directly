@@ -18,6 +18,18 @@
 // 包含标准输入输出头文件
 #include <stdio.h>
 
+// 外设MMIO地址范围定义（STM32标准外设地址空间）
+#define MMIO_PERIPH_BASE      0x40000000     /* 外设基地址 */
+#define MMIO_PERIPH_END       0x5FFFFFFF     /* 外设结束地址 */
+
+// 地址过滤函数：检查地址是否在监控范围内
+// 参数：addr - 要检查的地址
+// 返回值：1表示在范围内，0表示不在范围内
+static inline int is_peripheral_addr(uintptr_t addr)
+{
+    return (addr >= MMIO_PERIPH_BASE && addr <= MMIO_PERIPH_END);
+}
+
 // 原始访问宏（用于实际硬件访问，避免循环调用）
 // 定义8位寄存器直接读取宏，避免通过监控函数调用
 #define DIRECT_GETREG8(a)     (*(volatile uint8_t *)(a))
@@ -83,6 +95,11 @@ uint8_t mmio_mon_getreg8(uintptr_t addr)
     // 使用直接访问宏读取8位寄存器值
     uint8_t val = DIRECT_GETREG8(addr);
 
+    // 地址过滤：只监控0x40000000-0x5FFFFFFF范围内的外设访问
+    if (!is_peripheral_addr(addr)) {
+        return val;
+    }
+
     // 优化的频率限制，平衡监控覆盖率和性能
     static uint32_t last_log_time = 0;
     static uint32_t access_count = 0;
@@ -135,6 +152,11 @@ uint16_t mmio_mon_getreg16(uintptr_t addr)
     // 直接读取16位寄存器值
     uint16_t val = *(volatile uint16_t *)addr;
 
+    // 地址过滤：只监控0x40000000-0x5FFFFFFF范围内的外设访问
+    if (!is_peripheral_addr(addr)) {
+        return val;
+    }
+
     /* 智能频率限制，防止系统过载 */
     static uint32_t last_log_time = 0;
     static uint32_t access_count = 0;
@@ -179,6 +201,11 @@ uint32_t mmio_mon_getreg32(uintptr_t addr)
 {
     // 直接读取32位寄存器值
     uint32_t val = *(volatile uint32_t *)addr;
+
+    // 地址过滤：只监控0x40000000-0x5FFFFFFF范围内的外设访问
+    if (!is_peripheral_addr(addr)) {
+        return val;
+    }
 
     /* 智能频率限制，防止系统过载 */
     static uint32_t last_log_time = 0;
@@ -228,6 +255,11 @@ void mmio_mon_putreg8(uint8_t val, uintptr_t addr)
     // 执行实际写入
     DIRECT_PUTREG8(val, addr);
 
+    // 地址过滤：只监控0x40000000-0x5FFFFFFF范围内的外设访问
+    if (!is_peripheral_addr(addr)) {
+        return;
+    }
+
     // 频率限制
     // 静态变量记录上次日志时间
     static uint32_t last_log_time = 0;
@@ -263,6 +295,11 @@ void mmio_mon_putreg16(uint16_t val, uintptr_t addr)
     // 直接写入16位寄存器值
     *(volatile uint16_t *)addr = val;
 
+    // 地址过滤：只监控0x40000000-0x5FFFFFFF范围内的外设访问
+    if (!is_peripheral_addr(addr)) {
+        return;
+    }
+
     /* 限制监控频率，防止系统过载（暂时禁用进行测试） */
     // static uint32_t last_log_time = 0;
     // uint32_t current_time = now_us() / 1000;
@@ -292,6 +329,11 @@ void mmio_mon_putreg32(uint32_t val, uintptr_t addr)
 {
     // 直接写入32位寄存器值
     *(volatile uint32_t *)addr = val;
+
+    // 地址过滤：只监控0x40000000-0x5FFFFFFF范围内的外设访问
+    if (!is_peripheral_addr(addr)) {
+        return;
+    }
 
     /* 限制监控频率，防止系统过载（暂时禁用进行测试） */
     // static uint32_t last_log_time = 0;
