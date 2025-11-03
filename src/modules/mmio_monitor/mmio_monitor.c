@@ -158,7 +158,7 @@ static int init_csv_file(void)
     }
 
     // 写入CSV列标题
-    const char *csv_columns = "timestamp,seq,task_id,pc,type,size,addr,val_before,val_after\n";
+    const char *csv_columns = "seq,timestamp,process_id,bus_type,addr,access_type,pc,size,val_before,val_after,frequency_hz\n";
     if (fprintf(_ulog_fp, "%s", csv_columns) < 0) {
         PX4_ERR("Failed to write CSV columns (errno: %d)", errno);
         fclose(_ulog_fp);
@@ -235,7 +235,7 @@ static void setup_signal_handlers(void)
 }
 
 // 关闭ulog文件
-static void close_ulog_file(void)
+static void close_csv_file(void)
 {
     if (_ulog_fp != NULL) {
         // 写入CSV文件尾标记
@@ -269,16 +269,18 @@ static void write_ulog_data(const mmio_log_entry_t *entries, int count)
 
     // 使用stdio的fprintf进行高效格式化写入
     for (int i = 0; i < count; i++) {
-        if (fprintf(_ulog_fp, "%llu,%lu,%d,0x%08lX,%d,%d,0x%08lX,0x%08lX,0x%08lX\n",
-                    (unsigned long long)entries[i].timestamp,
+        if (fprintf(_ulog_fp, "%lu,%llu,%d,%d,0x%08lX,%d,0x%08lX,%d,0x%08lX,0x%08lX,%.2f\n",
                     (unsigned long)entries[i].seq,
+                    (unsigned long long)entries[i].timestamp,
                     entries[i].task_id,
-                    (unsigned long)entries[i].pc,
-                    entries[i].type,
-                    entries[i].size,
+                    entries[i].bus_type,
                     (unsigned long)entries[i].addr,
+                    entries[i].type,
+                    (unsigned long)entries[i].pc,
+                    entries[i].size,
                     (unsigned long)entries[i].val_before,
-                    (unsigned long)entries[i].val_after) < 0) {
+                    (unsigned long)entries[i].val_after,
+                    (double)entries[i].frequency_hz) < 0) {
             PX4_ERR("Failed to write CSV data (errno: %d)", errno);
             return;
         }
@@ -451,7 +453,7 @@ static void write_ulog_data(const mmio_log_entry_t *entries, int count)
 
      PX4_INFO("Exiting gracefully...");
      // 程序退出时关闭文件
-     close_ulog_file();
+     close_csv_file();
 
      return 0;
  }

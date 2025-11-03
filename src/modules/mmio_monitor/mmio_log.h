@@ -24,17 +24,33 @@ typedef enum {
     MMIO_WRITE = 1    // 写入操作
 } mmio_type_t;
 
+// MMIO总线/接口类型枚举（外设层级）
+typedef enum {
+    MMIO_IF_SPI = 0,        // SPI接口
+    MMIO_IF_I2C = 1,        // I2C接口
+    MMIO_IF_UART = 2,       // UART/USART接口
+    MMIO_IF_CAN = 3,        // CAN接口
+    MMIO_IF_USB = 4,        // USB接口
+    MMIO_IF_TIM = 5,        // 定时器
+    MMIO_IF_GPIO = 6,       // GPIO
+    MMIO_IF_ADC = 7,        // ADC
+    MMIO_IF_DMA = 8,        // DMA
+    MMIO_IF_OTHER = 9       // 其他接口类型
+} mmio_bus_type_t;
+
 // MMIO日志条目结构体
 typedef struct {
-    uint64_t timestamp;    // 时间戳（微秒）
-    uint16_t task_id;     // 任务ID或进程ID
-    uint32_t pc;          // 调用者程序计数器（尽力而为）
-    uint8_t  type;        // 操作类型（读取/写入）
-    uint32_t addr;        // MMIO访问地址
-    uint8_t  size;        // 访问字节数
-    uint32_t val_before;  // 操作前的值
-    uint32_t val_after;   // 操作后的值
-    uint32_t seq;         // 序列号
+    uint32_t seq;           // 序号
+    uint64_t timestamp;      // 时间戳（微秒）
+    uint16_t task_id;       // 进程ID
+    uint8_t  bus_type;      // 总线/接口类型
+    uint32_t addr;          // 被访问的MMIO地址
+    uint8_t  type;          // 访问类型（读取/写入）
+    uint32_t pc;            // 程序计数器（触发访问的指令地址）
+    uint8_t  size;          // 访问字节数
+    uint32_t val_before;    // 操作前的值
+    uint32_t val_after;     // 操作后的值
+    float    frequency_hz;  // 单位时间访问频次（Hz）
 } mmio_log_entry_t;
 
 /* 初始化（创建 writer 任务 等），返回 0 成功 */
