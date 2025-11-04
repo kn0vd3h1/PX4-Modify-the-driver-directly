@@ -717,98 +717,145 @@ void GPS::dumpGpsData(uint8_t *data, size_t len, gps_dump_comm_mode_t mode, bool
 void
 GPS::run()
 {
+	// 查找GPS航向偏移参数
 	param_t handle = param_find("GPS_YAW_OFFSET");
+	// 初始化航向偏移值为0
 	float heading_offset = 0.f;
 
+	// 如果参数有效，则读取并设置航向偏移值
 	if (handle != PARAM_INVALID) {
+		// 从参数系统获取航向偏移值（度）
 		param_get(handle, &heading_offset);
+		// 将角度从度转换为弧度，并限制在[-π, π]范围内
 		heading_offset = matrix::wrap_pi(math::radians(heading_offset));
 	}
 
+	// 设置UBX动态模型默认值为7（飞行模式，加速度小于2g）
 	int32_t gps_ubx_dynmodel = 7; // default to 7: airborne with <2g acceleration
+	// 查找UBX动态模型参数
 	handle = param_find("GPS_UBX_DYNMODEL");
 
+	// 如果参数有效，则读取并设置动态模型
 	if (handle != PARAM_INVALID) {
+		// 从参数系统获取UBX动态模型值
 		param_get(handle, &gps_ubx_dynmodel);
 	}
 
+	// 查找UBX模式参数
 	handle = param_find("GPS_UBX_MODE");
 
+	// 初始化UBX模式为Normal（普通模式）
 	GPSDriverUBX::UBXMode ubx_mode{GPSDriverUBX::UBXMode::Normal};
 
+	// 如果参数有效，则读取并设置UBX模式
 	if (handle != PARAM_INVALID) {
+		// 初始化GPS UBX模式变量
 		int32_t gps_ubx_mode = 0;
+		// 从参数系统获取UBX模式值
 		param_get(handle, &gps_ubx_mode);
 
+		// 如果模式为1（航向模式）
 		if (gps_ubx_mode == 1) { // heading
+			// 如果是主GPS实例，设置为移动基站漫游模式
 			if (_instance == Instance::Main) {
 				ubx_mode = GPSDriverUBX::UBXMode::RoverWithMovingBase;
 
+			// 如果是辅助GPS实例，设置为移动基站模式
 			} else {
 				ubx_mode = GPSDriverUBX::UBXMode::MovingBase;
 			}
 
+		// 如果模式为2，设置为移动基站模式
 		} else if (gps_ubx_mode == 2) {
 			ubx_mode = GPSDriverUBX::UBXMode::MovingBase;
 
+		// 如果模式为3，根据实例设置不同的UART1模式
 		} else if (gps_ubx_mode == 3) {
+			// 如果是主GPS实例，设置为UART1移动基站漫游模式
 			if (_instance == Instance::Main) {
 				ubx_mode = GPSDriverUBX::UBXMode::RoverWithMovingBaseUART1;
 
+			// 如果是辅助GPS实例，设置为UART1移动基站模式
 			} else {
 				ubx_mode = GPSDriverUBX::UBXMode::MovingBaseUART1;
 			}
 
+		// 如果模式为4，设置为UART1移动基站模式
 		} else if (gps_ubx_mode == 4) {
 			ubx_mode = GPSDriverUBX::UBXMode::MovingBaseUART1;
 		}
 	}
 
+	// 初始化GNSS系统参数为接收器默认值
 	int32_t gnssSystemsParam = static_cast<int32_t>(GPSHelper::GNSSSystemsMask::RECEIVER_DEFAULTS);
 
+	// 根据GPS实例查找对应的GNSS系统参数
 	if (_instance == Instance::Main) {
+		// 查找主GPS的GNSS系统参数
 		handle = param_find("GPS_1_GNSS");
+		// 从参数系统获取GNSS系统掩码值
 		param_get(handle, &gnssSystemsParam);
 
+	// 如果是辅助GPS实例
 	} else if (_instance == Instance::Secondary) {
+		// 查找辅助GPS的GNSS系统参数
 		handle = param_find("GPS_2_GNSS");
+		// 从参数系统获取GNSS系统掩码值
 		param_get(handle, &gnssSystemsParam);
 	}
 
+	// 初始化通信转储功能（用于调试）
 	initializeCommunicationDump();
 
+	// 记录上次速率测量的时间戳（用于计算更新率）
 	uint64_t last_rate_measurement = hrt_absolute_time();
+	// 初始化速率计数器为0
 	unsigned last_rate_count = 0;
 
 	/* loop handling received serial bytes and also configuring in between */
+	// 主循环：处理接收到的串口字节，并在配置之间循环
 	while (!should_exit()) {
+		// 如果协议驱动助手已存在，先删除它
 		if (_helper != nullptr) {
+			// 删除旧的协议驱动实例
 			delete (_helper);
+			// 将指针置为空
 			_helper = nullptr;
 		}
 
+		// 如果串口文件描述符无效（未打开），则打开串口
 		if (_serial_fd < 0) {
 			/* open the serial port */
+			// 以读写模式打开串口设备，不设置控制终端
 			_serial_fd = ::open(_port, O_RDWR | O_NOCTTY);
 
+			// 如果打开失败，打印错误信息并等待后继续
 			if (_serial_fd < 0) {
 				PX4_ERR("failed to open %s err: %d", _port, errno);
+				// 睡眠1秒后重试
 				px4_sleep(1);
+				// 继续下一次循环
 				continue;
 			}
 
 #ifdef __PX4_LINUX
 
+			// 如果是SPI接口，需要配置SPI总线速度
 			if (_interface == GPSHelper::Interface::SPI) {
+				// 设置SPI速度为1MHz（确保总线速度不会太高，RPi需要）
 				int spi_speed = 1000000; // make sure the bus speed is not too high (required on RPi)
+				// 设置SPI最大写入速度
 				int status_value = ::ioctl(_serial_fd, SPI_IOC_WR_MAX_SPEED_HZ, &spi_speed);
 
+				// 如果设置失败，打印错误信息
 				if (status_value < 0) {
 					PX4_ERR("SPI_IOC_WR_MAX_SPEED_HZ failed for %s (%d)", _port, errno);
 				}
 
+				// 读取SPI最大速度（验证设置）
 				status_value = ::ioctl(_serial_fd, SPI_IOC_RD_MAX_SPEED_HZ, &spi_speed);
 
+				// 如果读取失败，打印错误信息
 				if (status_value < 0) {
 					PX4_ERR("SPI_IOC_RD_MAX_SPEED_HZ failed for %s (%d)", _port, errno);
 				}
@@ -817,96 +864,137 @@ GPS::run()
 #endif /* __PX4_LINUX */
 		}
 
+		// 根据GPS协议模式创建对应的协议驱动
 		switch (_mode) {
+		// 如果模式为None，默认使用UBX协议
 		case gps_driver_mode_t::None:
 			_mode = gps_driver_mode_t::UBX;
 
 		/* FALLTHROUGH */
+		// UBX协议模式
 		case gps_driver_mode_t::UBX:
+			// 创建UBX协议驱动实例，传入接口类型、回调函数、GPS位置报告、卫星信息等参数
 			_helper = new GPSDriverUBX(_interface, &GPS::callback, this, &_report_gps_pos, _p_report_sat_info,
 						   gps_ubx_dynmodel, heading_offset, ubx_mode);
+			// 设置设备类型为UBX
 			set_device_type(DRV_GPS_DEVTYPE_UBX);
 			break;
 #ifndef CONSTRAINED_FLASH
 
+		// MTK协议模式
 		case gps_driver_mode_t::MTK:
+			// 创建MTK协议驱动实例
 			_helper = new GPSDriverMTK(&GPS::callback, this, &_report_gps_pos);
+			// 设置设备类型为MTK
 			set_device_type(DRV_GPS_DEVTYPE_MTK);
 			break;
 
+		// Ashtech协议模式
 		case gps_driver_mode_t::ASHTECH:
+			// 创建Ashtech协议驱动实例
 			_helper = new GPSDriverAshtech(&GPS::callback, this, &_report_gps_pos, _p_report_sat_info, heading_offset);
+			// 设置设备类型为Ashtech
 			set_device_type(DRV_GPS_DEVTYPE_ASHTECH);
 			break;
 
+		// Emlid Reach协议模式
 		case gps_driver_mode_t::EMLIDREACH:
+			// 创建Emlid Reach协议驱动实例
 			_helper = new GPSDriverEmlidReach(&GPS::callback, this, &_report_gps_pos, _p_report_sat_info);
+			// 设置设备类型为Emlid Reach
 			set_device_type(DRV_GPS_DEVTYPE_EMLID_REACH);
 			break;
 
+		// Femto协议模式
 		case gps_driver_mode_t::FEMTOMES:
+			// 创建Femto协议驱动实例
 			_helper = new GPSDriverFemto(&GPS::callback, this, &_report_gps_pos, _p_report_sat_info, heading_offset);
+			// 设置设备类型为Femto
 			set_device_type(DRV_GPS_DEVTYPE_FEMTOMES);
 			break;
 
+		// NMEA协议模式
 		case gps_driver_mode_t::NMEA:
+			// 创建NMEA协议驱动实例
 			_helper = new GPSDriverNMEA(&GPS::callback, this, &_report_gps_pos, _p_report_sat_info, heading_offset);
+			// 设置设备类型为NMEA
 			set_device_type(DRV_GPS_DEVTYPE_NMEA);
 			break;
 #endif // CONSTRAINED_FLASH
 
+		// 默认情况，不做任何处理
 		default:
 			break;
 		}
 
+		// 设置波特率为配置的波特率
 		_baudrate = _configured_baudrate;
+		// 创建GPS配置结构体
 		GPSHelper::GPSConfig gpsConfig{};
+		// 设置GNSS系统掩码（从参数获取）
 		gpsConfig.gnss_systems = static_cast<GPSHelper::GNSSSystemsMask>(gnssSystemsParam);
 
+		// 如果是主GPS实例且转储模式为RTCM，则同时输出GPS和RTCM数据
 		if (_instance == Instance::Main && _dump_communication_mode == gps_dump_comm_mode_t::RTCM) {
 			gpsConfig.output_mode = GPSHelper::OutputMode::GPSAndRTCM;
 
+		// 否则只输出GPS数据
 		} else {
 			gpsConfig.output_mode = GPSHelper::OutputMode::GPS;
 		}
 
+		// 如果协议驱动创建成功且配置成功（返回0），则进入数据接收循环
 		if (_helper && _helper->configure(_baudrate, gpsConfig) == 0) {
 
 			/* reset report */
+			// 重置GPS位置报告结构体，将所有字段清零
 			memset(&_report_gps_pos, 0, sizeof(_report_gps_pos));
+			// 将航向设置为NaN（无效值）
 			_report_gps_pos.heading = NAN;
+			// 设置航向偏移值
 			_report_gps_pos.heading_offset = heading_offset;
 
+			// 如果是UBX协议模式，进行额外的UBX特定处理
 			if (_mode == gps_driver_mode_t::UBX) {
 
 				/* GPS is obviously detected successfully, reset statistics */
+				// GPS显然已成功检测，重置更新率统计
 				_helper->resetUpdateRates();
 
 				// populate specific ublox model
+				// 填充具体的u-blox型号信息
 				if (get_device_type() == DRV_GPS_DEVTYPE_UBX) {
+					// 将协议驱动转换为UBX驱动指针
 					GPSDriverUBX *driver_ubx = (GPSDriverUBX *)_helper;
 
+					// 根据u-blox板子型号设置具体的设备类型
 					switch (driver_ubx->board()) {
+					// u-blox 6系列
 					case GPSDriverUBX::Board::u_blox6:
 						set_device_type(DRV_GPS_DEVTYPE_UBX_6);
 						break;
 
+					// u-blox 7系列
 					case GPSDriverUBX::Board::u_blox7:
 						set_device_type(DRV_GPS_DEVTYPE_UBX_7);
 						break;
 
+					// u-blox 8系列
 					case GPSDriverUBX::Board::u_blox8:
 						set_device_type(DRV_GPS_DEVTYPE_UBX_8);
 						break;
 
+					// u-blox 9系列
 					case GPSDriverUBX::Board::u_blox9:
 						set_device_type(DRV_GPS_DEVTYPE_UBX_9);
 						break;
 
+					// u-blox F9P系列
 					case GPSDriverUBX::Board::u_blox9_F9P:
 						set_device_type(DRV_GPS_DEVTYPE_UBX_F9P);
 						break;
 
+					// 默认情况，保持为通用UBX类型
 					default:
 						set_device_type(DRV_GPS_DEVTYPE_UBX);
 						break;
@@ -914,121 +1002,140 @@ GPS::run()
 				}
 			}
 
+			// 声明协议驱动返回值的变量
 			int helper_ret;
+			// 设置接收超时时间为5Hz（200ms）
 			unsigned receive_timeout = TIMEOUT_5HZ;
 
+			// 如果是移动基站漫游模式，需要更长的超时时间（1Hz）
 			if ((ubx_mode == GPSDriverUBX::UBXMode::RoverWithMovingBase)
 			    || (ubx_mode == GPSDriverUBX::UBXMode::RoverWithMovingBaseUART1)) {
 				/* The MB rover will wait as long as possible to compute a navigation solution,
 				 * possibly lowering the navigation rate all the way to 1 Hz while doing so. */
+				// 移动基站漫游器会尽可能等待以计算导航解算，可能将导航速率降低到1Hz
 				receive_timeout = TIMEOUT_1HZ;
 			}
 
+			// 数据接收循环：持续接收GPS数据直到退出或被中断
 			while ((helper_ret = _helper->receive(receive_timeout)) > 0 && !should_exit()) {
 
+				// 如果返回值第0位为1，表示有GPS位置数据
 				if (helper_ret & 1) {
+					// 发布GPS位置数据到uORB
 					publish();
 
+					// 增加速率计数器
 					last_rate_count++;
 				}
 
+				// 如果卫星信息指针存在且返回值第1位为1，表示有卫星信息
 				if (_p_report_sat_info && (helper_ret & 2)) {
+					// 发布卫星信息到uORB
 					publishSatelliteInfo();
 				}
 
+				// 如果有计划的复位，执行复位
 				reset_if_scheduled();
 
 				/* measure update rate every 5 seconds */
+				// 每5秒测量一次更新率
 				if (hrt_absolute_time() - last_rate_measurement > RATE_MEASUREMENT_PERIOD) {
+					// 计算时间差（秒）
 					float dt = (float)((hrt_absolute_time() - last_rate_measurement)) / 1000000.0f;
+					// 计算GPS数据更新率（Hz）
 					_rate = last_rate_count / dt;
+					// 计算RTCM注入更新率（Hz）
 					_rate_rtcm_injection = _last_rate_rtcm_injection_count / dt;
+					// 计算数据读取速率（字节/秒）
 					_rate_reading = _num_bytes_read / dt;
+					// 更新上次测量时间戳
 					last_rate_measurement = hrt_absolute_time();
+					// 重置速率计数器
 					last_rate_count = 0;
+					// 重置RTCM注入计数器
 					_last_rate_rtcm_injection_count = 0;
+					// 重置读取字节数
 					_num_bytes_read = 0;
+					// 存储协议驱动的更新率统计
 					_helper->storeUpdateRates();
+					// 重置协议驱动的更新率统计
 					_helper->resetUpdateRates();
 				}
 
+				// 如果GPS不健康，将其标记为健康
 				if (!_healthy) {
-					// Helpful for debugging, but too verbose for normal ops
-//						const char *mode_str = "unknown";
-//
-//						switch (_mode) {
-//						case gps_driver_mode_t::UBX:
-//							mode_str = "UBX";
-//							break;
-//
-//						case gps_driver_mode_t::MTK:
-//							mode_str = "MTK";
-//							break;
-//
-//						case gps_driver_mode_t::ASHTECH:
-//							mode_str = "ASHTECH";
-//							break;
-//
-//						case gps_driver_mode_t::EMLIDREACH:
-//							mode_str = "EMLID REACH";
-//							break;
-//
-//						default:
-//							break;
-//						}
-//
-//						PX4_WARN("module found: %s", mode_str);
+					// 设置GPS为健康状态
 					_healthy = true;
 				}
 			}
 
+			// 如果退出接收循环时GPS是健康的，将其标记为不健康
 			if (_healthy) {
+				// 标记GPS为不健康
 				_healthy = false;
+				// 重置更新率为0
 				_rate = 0.0f;
+				// 重置RTCM注入更新率为0
 				_rate_rtcm_injection = 0.0f;
 			}
 		}
 
+		// 如果串口文件描述符有效，关闭它
 		if (_serial_fd >= 0) {
+			// 关闭串口文件描述符
 			::close(_serial_fd);
+			// 将文件描述符设置为无效值
 			_serial_fd = -1;
 		}
 
+		// 如果是自动模式，尝试下一个协议
 		if (_mode_auto) {
+			// 根据当前模式切换到下一个协议
 			switch (_mode) {
+			// 如果当前是UBX，尝试MTK
 			case gps_driver_mode_t::UBX:
 #ifndef CONSTRAINED_FLASH
 				_mode = gps_driver_mode_t::MTK;
 				break;
 
+			// 如果当前是MTK，尝试Ashtech
 			case gps_driver_mode_t::MTK:
 				_mode = gps_driver_mode_t::ASHTECH;
 				break;
 
+			// 如果当前是Ashtech，尝试Emlid Reach
 			case gps_driver_mode_t::ASHTECH:
 				_mode = gps_driver_mode_t::EMLIDREACH;
 				break;
 
+			// 如果当前是Emlid Reach，尝试Femto
 			case gps_driver_mode_t::EMLIDREACH:
 				_mode = gps_driver_mode_t::FEMTOMES;
 				break;
 
+			// 如果当前是Femto或NMEA，回到UBX（已尝试所有可能的驱动）
 			case gps_driver_mode_t::FEMTOMES:
 			case gps_driver_mode_t::NMEA: // skip NMEA for auto-detection to avoid false positive matching
 #endif // CONSTRAINED_FLASH
+				// 回到UBX模式，开始新一轮尝试
 				_mode = gps_driver_mode_t::UBX;
+				// 尝试了所有可能的驱动，等待一段时间后进入下一轮
 				px4_usleep(500000); // tried all possible drivers. Wait a bit before next round
 				break;
 
+			// 默认情况，不做任何处理
 			default:
 				break;
 			}
 
+		// 如果不是自动模式，等待一段时间后重试
 		} else {
+			// 等待500ms后重试
 			px4_usleep(500000);
 		}
 	}
 
+	// 打印退出信息
 	PX4_INFO("exiting");
 }
 

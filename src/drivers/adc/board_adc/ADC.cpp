@@ -32,6 +32,7 @@
  ****************************************************************************/
 
 #include <uORB/Subscription.hpp>
+#include <parameters/param.h>
 
 #include "ADC.hpp"
 
@@ -109,11 +110,19 @@ void ADC::Run()
 		_first_run = false;
 	}
 
+	// Update parameters from parameter system
+	update_params();
+
 	hrt_abstime now = hrt_absolute_time();
 
 	/* scan the channel set and sample each */
 	for (unsigned i = 0; i < _channel_count; i++) {
-		_samples[i].am_data = sample(_samples[i].am_channel);
+		//判断，如果BATTERY_ENABLE为真，将_samples[i].am_data设置为BATTERY_FAKE
+		if (BATTERY_ENABLE) {
+			_samples[i].am_data = BATTERY_FAKE;
+		} else {
+			_samples[i].am_data = sample(_samples[i].am_channel);
+		}
 	}
 
 	update_adc_report(now);
@@ -297,6 +306,44 @@ uint32_t ADC::sample(unsigned channel)
 
 	perf_end(_sample_perf);
 	return result;
+}
+
+void ADC::update_params()
+{
+	param_t param_handle;
+
+	// Update BATTERY_ENABLE
+	param_handle = param_find("BATTERY_ENABLE");
+	if (param_handle != PARAM_INVALID) {
+		int32_t value;
+		if (param_get(param_handle, &value) == PX4_OK) {
+			bool old_value = BATTERY_ENABLE;
+			BATTERY_ENABLE = (value != 0);
+			if (old_value != BATTERY_ENABLE) {
+				PX4_INFO("ADC: BATTERY_ENABLE changed to %d", BATTERY_ENABLE ? 1 : 0);
+			}
+		}
+	}
+
+	// Update BATTERY_FAKE
+	param_handle = param_find("BATTERY_FAKE");
+	if (param_handle != PARAM_INVALID) {
+		int32_t value;
+		if (param_get(param_handle, &value) == PX4_OK) {
+			int old_value = BATTERY_FAKE;
+			BATTERY_FAKE = value;
+			// Ensure value is within valid range
+			if (BATTERY_FAKE < 0) {
+				BATTERY_FAKE = 0;
+			}
+			if (BATTERY_FAKE > 65535) {
+				BATTERY_FAKE = 65535;
+			}
+			if (old_value != BATTERY_FAKE) {
+				PX4_INFO("ADC: BATTERY_FAKE changed to %d", BATTERY_FAKE);
+			}
+		}
+	}
 }
 
 int ADC::test()

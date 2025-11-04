@@ -100,6 +100,11 @@ private:
 	void close_gpio_devices();
 	uint8_t read_gpio_value(int fd);
 
+	/**
+	 * Update parameters from parameter system.
+	 */
+	void			update_params();
+
 	static const hrt_abstime	kINTERVAL{10_ms};	/**< 100Hz base rate */
 
 	perf_counter_t			_sample_perf;
@@ -117,4 +122,7 @@ private:
 	int _5v_can1_gps1_valid_fd {-1};
 #endif
 	bool _first_run {true};
+
+	bool BATTERY_ENABLE{false};
+	int BATTERY_FAKE{0};
 };

@@ -37,6 +37,7 @@ px4_add_module(
 	SRCS
 		ADC.cpp
 		ADC.hpp
+		adc_params.c
 	DEPENDS
 		arch_adc
 		px4_work_queue
