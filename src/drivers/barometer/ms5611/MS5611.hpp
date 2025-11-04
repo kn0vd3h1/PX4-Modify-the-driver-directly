@@ -156,4 +156,12 @@ protected:
 	 * Collect the result of the most recent measurement.
 	 */
 	int			collect();
+
+	/**
+	 * Update parameters from parameter system.
+	 */
+	void			update_params();
+
+	bool REQUEST_HIGH_RATE{false};
+	int HIGH_MEASURE_COUNT{0};
 };

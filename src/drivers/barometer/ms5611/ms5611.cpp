@@ -40,6 +40,10 @@
 #include "ms5611.h"
 
 #include <cdev/CDev.hpp>
+#include <parameters/param.h>
+#include <px4_platform_common/defines.h>
+#include <px4_platform_common/log.h>
+
 
 MS5611::MS5611(device::Device *interface, ms5611::prom_u &prom_buf, const I2CSPIDriverConfig &config) :
 	I2CSPIDriver(config),
@@ -140,6 +144,8 @@ MS5611::init()
 
 	if (ret == 0) {
 		_initialized = true;
+		// Initialize parameters
+		update_params();
 		start();
 	}
 
@@ -195,21 +201,58 @@ MS5611::RunImpl()
 	}
 
 	/* measurement phase */
-	ret = measure();
+	// ret = measure();
 
-	if (ret != OK) {
-		/* issue a reset command to the sensor */
-		_interface->ioctl(IOCTL_RESET, dummy);
-		/* reset the collection state machine and try again */
-		start();
-		return;
+	// if (ret != OK) {
+	// 	/* issue a reset command to the sensor */
+	// 	_interface->ioctl(IOCTL_RESET, dummy);
+	// 	/* reset the collection state machine and try again */
+	// 	start();
+	// 	return;
+	// }
+
+	// Update parameters
+	update_params();
+
+	if (REQUEST_HIGH_RATE) {
+		// 高频率模式：在循环中保持完整的 measure() → 等待 → collect() 周期
+		// 注意：这会阻塞工作队列，但确保每次测量都被完整处理
+		PX4_INFO("MS5611: High rate mode activated, count=%d", HIGH_MEASURE_COUNT);
+		for (int i = 0; i < HIGH_MEASURE_COUNT; i++) {
+			// PX4_DEBUG("MS5611: High rate cycle %d/%d", i + 1, HIGH_MEASURE_COUNT);
+			// 执行测量
+			ret = measure();
+			if (ret != OK) {
+				_interface->ioctl(IOCTL_RESET, dummy);
+				start();
+				return;
+			}
+
+		}
+
+		// 循环结束后将REQUEST_HIGH_RATE设置为false
+		REQUEST_HIGH_RATE = false;
+
+		// 设置下一次为测量阶段
+		_collect_phase = false;
+
+		// 调度下一次正常的测量周期
+		ScheduleDelayed(MS5611_CONVERSION_INTERVAL);
+	} else {
+		// 正常模式：只调一次
+		ret = measure();
+		if (ret != OK) {
+			_interface->ioctl(IOCTL_RESET, dummy);
+			start();
+			return;
+		}
+
+		/* next phase is collection */
+		_collect_phase = true;
+
+		/* schedule a fresh cycle call when the measurement is done */
+		ScheduleDelayed(MS5611_CONVERSION_INTERVAL);
 	}
-
-	/* next phase is collection */
-	_collect_phase = true;
-
-	/* schedule a fresh cycle call when the measurement is done */
-	ScheduleDelayed(MS5611_CONVERSION_INTERVAL);
 }
 
 int
@@ -357,6 +400,45 @@ MS5611::collect()
 	return OK;
 }
 
+void MS5611::update_params()
+{
+	param_t param_handle;
+
+	// Update REQUEST_HIGH_RATE
+	param_handle = param_find("MS5611_HIRATE");
+	if (param_handle != PARAM_INVALID) {
+		int32_t value;
+		if (param_get(param_handle, &value) == PX4_OK) {
+			bool old_value = REQUEST_HIGH_RATE;
+			REQUEST_HIGH_RATE = (value != 0);
+			if (old_value != REQUEST_HIGH_RATE) {
+				PX4_INFO("MS5611: REQUEST_HIGH_RATE changed to %d", REQUEST_HIGH_RATE ? 1 : 0);
+			}
+		}
+	}
+
+	// Update HIGH_MEASURE_COUNT
+	param_handle = param_find("MS5611_HI_MEAS_N");
+	if (param_handle != PARAM_INVALID) {
+		int32_t value;
+		if (param_get(param_handle, &value) == PX4_OK) {
+			int old_count = HIGH_MEASURE_COUNT;
+			HIGH_MEASURE_COUNT = value;
+			// Ensure minimum value of 1
+			if (HIGH_MEASURE_COUNT < 1) {
+				HIGH_MEASURE_COUNT = 1;
+			}
+			// Ensure maximum value of 100 (allow higher values for high rate mode)
+			if (HIGH_MEASURE_COUNT > 100) {
+				HIGH_MEASURE_COUNT = 100;
+			}
+			if (old_count != HIGH_MEASURE_COUNT) {
+				PX4_INFO("MS5611: HIGH_MEASURE_COUNT changed to %d", HIGH_MEASURE_COUNT);
+			}
+		}
+	}
+}
+
 void MS5611::print_status()
 {
 	I2CSPIDriverBase::print_status();
@@ -364,6 +446,8 @@ void MS5611::print_status()
 	perf_print_counter(_comms_errors);
 
 	printf("device:         %s\n", _device_type == MS5611_DEVICE ? "ms5611" : "ms5607");
+	printf("high_rate_mode: %s\n", REQUEST_HIGH_RATE ? "enabled" : "disabled");
+	printf("high_measure_count: %d\n", HIGH_MEASURE_COUNT);
 }
 
 namespace ms5611

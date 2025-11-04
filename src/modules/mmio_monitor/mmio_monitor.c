@@ -56,9 +56,13 @@
 
 #include "mmio_wrap.h"
 #include "mmio_log.h"
+#include "mmio_anomaly_risk.h"
 
 
  __EXPORT int mmio_monitor_main(int argc, char *argv[]);
+
+// 异常检测状态
+static mmio_anomaly_risk_state_t _anom_risk_state;
 
 
 // csv文件描述符和stdio流
@@ -322,6 +326,32 @@ static void write_ulog_data(const mmio_log_entry_t *entries, int count)
      // 直接写入ulog文件
      write_ulog_data(ents, n);
 
+    // 实时异常检测
+    for(int i=0;i<n;i++){
+        mmio_feature_risk_t feat;
+        mmio_anomaly_risk_extract_feature(&_anom_risk_state, &ents[i], &feat);
+
+        // 判断是否高风险
+        reg_risk_t risk = REG_LOW_RISK;
+        for(int j=0;j<NUM_HIGH_RISK;j++){
+            if(feat.addr==high_risk_regs[j]){
+                risk=REG_HIGH_RISK;
+                break;
+            }
+        }
+
+        mmio_reg_state_risk_t *reg = mmio_anomaly_risk_get_reg(&_anom_risk_state, feat.addr, risk);
+        if(!reg) continue;
+
+        float d = mmio_anomaly_risk_mahalanobis(reg, &feat);
+        float threshold = (risk==REG_HIGH_RISK)?MMIO_HIGH_RISK_THRESHOLD:MMIO_LOW_RISK_THRESHOLD;
+        if(d>threshold){
+            PX4_WARN("MMIO anomaly! addr=0x%08lX risk=%d dist=%.2f", (unsigned long)feat.addr, risk, (double)d);
+        }
+
+        mmio_anomaly_risk_update(reg,&feat);
+    }
+
      mmio_log_clear_background_buffer();
  }
 
@@ -406,6 +436,10 @@ static void write_ulog_data(const mmio_log_entry_t *entries, int count)
          PX4_ERR("MMIO monitor init failed");
          return -1;
      }
+
+     // 初始化异常检测状态
+     mmio_anomaly_risk_init(&_anom_risk_state);
+     PX4_INFO("MMIO anomaly detection initialized");
 
      // 初始化.csv文件
      if (init_csv_file() != 0) {

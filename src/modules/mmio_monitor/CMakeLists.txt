@@ -7,6 +7,7 @@ px4_add_module(
         mmio_log.c
         mmio_wrap.c
         mmio_monitor.c
+        mmio_anomaly_risk.c
     DEPENDS
         uORB
 )

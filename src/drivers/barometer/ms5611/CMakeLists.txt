@@ -40,6 +40,7 @@ px4_add_module(
 		ms5611_i2c.cpp
 		ms5611.cpp
 		ms5611_main.cpp
+		ms5611_params.c
 		MS5611.hpp
 	DEPENDS
 		cdev
